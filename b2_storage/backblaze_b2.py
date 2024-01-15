@@ -30,7 +30,7 @@ class BackBlazeB2(object):
         self.get_bucket_id_by_name()
 
     def authorize(self):
-        headers = {'Authorization': 'Basic: %s' % (
+        headers = {'Authorization': 'Basic %s' % (
             base64.b64encode(('%s:%s' % (self.account_id, self.app_key)
                               ).encode('utf-8'))).decode('utf-8')}
         response = requests.get(AUTH_URL, headers=headers)
