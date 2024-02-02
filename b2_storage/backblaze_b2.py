@@ -128,7 +128,11 @@ class BackBlazeB2(object):
     def upload_file(self, name, content):
         self._ensure_authorization()
 
-        total_file_size = os.fstat(content.fileno()).st_size
+        try:
+            total_file_size = os.fstat(content.fileno()).st_size
+        except:
+            # InMemoryUploadedFile
+            total_file_size = content.size
         if total_file_size > self.minimum_part_size:
             return self.upload_large_file(name, content, total_file_size)
 
