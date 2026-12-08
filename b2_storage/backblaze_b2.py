@@ -6,11 +6,13 @@ import logging
 import requests
 
 log = logging.getLogger('django')
-AUTH_URL = 'https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+# v4 is required for application keys restricted to several buckets.
+AUTH_URL = 'https://api.backblazeb2.com/b2api/v4/b2_authorize_account'
 
 
 class BackBlazeB2(object):
     authorization_token = None
+    b2_account_id = None
 
     def __init__(self, app_key=None, account_id=None, bucket_name=None,
                  max_retries=3, content_type=None, minimum_part_size=None):
@@ -39,9 +41,12 @@ class BackBlazeB2(object):
             response.raise_for_status()
 
         data = response.json()
+        api = data.get('apiInfo', {}).get('storageApi', data)
 
-        self.base_url = data['apiUrl']
-        self.download_url = data['downloadUrl']
+        self.base_url = api['apiUrl']
+        self.download_url = api['downloadUrl']
+        self.s3_api_url = api.get('s3ApiUrl')
+        self.b2_account_id = data['accountId']
         self.authorization_token = data['authorizationToken']
 
         return data
@@ -130,7 +135,7 @@ class BackBlazeB2(object):
 
         try:
             total_file_size = os.fstat(content.fileno()).st_size
-        except:
+        except (AttributeError, OSError, ValueError):
             # InMemoryUploadedFile
             total_file_size = content.size
         if total_file_size > self.minimum_part_size:
@@ -236,10 +241,17 @@ class BackBlazeB2(object):
     def get_file_info(self, name):
         self._ensure_authorization()
         headers = {'Authorization': self.authorization_token}
-        return requests.get(self.get_file_url(name), headers=headers)
+        response = requests.get(self.get_file_url(name), headers=headers)
+        if response.status_code == 401:
+            self.authorize()
+            headers = {'Authorization': self.authorization_token}
+            response = requests.get(self.get_file_url(name), headers=headers)
+        return response
 
     def download_file(self, name):
-        return self.get_file_info(name).content
+        response = self.get_file_info(name)
+        response.raise_for_status()
+        return response.content
 
     def get_file_url(self, name):
         self._ensure_authorization()
@@ -251,8 +263,11 @@ class BackBlazeB2(object):
         """
         self._ensure_authorization()
         headers = {'Authorization': self.authorization_token}
-        params = {'accountId': self.account_id}
-        response = requests.get(self._build_url("/b2api/v1/b2_list_buckets"),
+        # account_id may be an application key id; the real account id
+        # comes from authorize().
+        params = {'accountId': self.b2_account_id,
+                  'bucketName': self.bucket_name}
+        response = requests.get(self._build_url("/b2api/v2/b2_list_buckets"),
                                 headers=headers, params=params)
         if response.status_code != 200:
             response.raise_for_status()
